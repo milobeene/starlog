@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import SearchInput from "@/components/ui/SearchInput";
-import VirtualRows from "./VirtualRows";
+import { useMemo } from "react";
 import { useStoredState } from "@/lib/useStoredState";
+import { CollapseAllButton, GameTree, useGameTree } from "@/components/library/GameTree";
 import Marquee from "@/components/ui/Marquee";
 import SidePanel, { PanelTitle } from "@/components/ui/SidePanel";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -28,13 +27,11 @@ export default function Rail({
   segment,
   onSegment,
   games,
-  gamesLoading,
   activeEntry,
   sources,
   activeSource,
   groups,
   activeGroup,
-  onGame,
   onSource,
   onGroup,
   desktop,
@@ -46,14 +43,12 @@ export default function Rail({
   segment: RailSegment;
   onSegment: (s: RailSegment) => void;
   games: RailGame[] | null;
-  gamesLoading: boolean;
   activeEntry: number | null;
   sources: ExternalSource[] | null;
   activeSource: string | null;
   /** 열려 있는 폴더의 묶음 (아직 읽는 중이면 null) */
   groups: InboxGroup[] | null;
   activeGroup: string | null;
-  onGame: (entryId: number) => void;
   onSource: (id: string) => void;
   onGroup: (key: string) => void;
   desktop: boolean;
@@ -62,16 +57,18 @@ export default function Rail({
   /** 스팀 appid → 연결된 게임 */
   links: Record<string, SteamLink>;
 }) {
-  const [query, setQuery] = useState("");
-  /* 기본은 최근 사진이 있는 게임부터 — 방금 찍은 게임을 찾으려 훑지 않게. 이름순은 작은 토글 */
-  const [sort, setSort] = useStoredState<"recent" | "name">("starlog.shots.railSort", "recent", ["recent", "name"]);
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = (games ?? []).filter((g) => q === "" || g.gameName.toLowerCase().includes(q));
-    return sort === "name"
-      ? list.sort((a, b) => a.gameName.localeCompare(b.gameName, "ko"))
-      : list.sort((a, b) => (b.latestMs ?? 0) - (a.latestMs ?? 0) || a.gameName.localeCompare(b.gameName, "ko"));
-  }, [games, query, sort]);
+  /* 라이브러리 사이드바와 같은 목록 — 게임 전부, 같은 태그 묶음. 스크린샷 수는 줄 오른쪽에 흐리게만 얹는다 */
+  const tree = useGameTree();
+  const counts = useMemo(() => new Map((games ?? []).map((g) => [g.entryId, g.count])), [games]);
+  /* 기본은 라이브러리와 같은 태그 묶음. [최근]은 묶음 없이 사진이 있는 게임만 최신 사진 순 — 방금 찍은 게임을 바로 찾는 길 */
+  const [mode, setMode] = useStoredState<"group" | "recent">("starlog.shots.railMode", "group", ["group", "recent"]);
+  const recent = mode === "recent";
+  const recentItems = useMemo(() => {
+    const latest = new Map((games ?? []).map((g) => [g.entryId, g.latestMs ?? 0]));
+    return (tree.names ?? [])
+      .filter((n) => (counts.get(n.entryId) ?? 0) > 0)
+      .sort((a, b) => (latest.get(b.entryId) ?? 0) - (latest.get(a.entryId) ?? 0) || a.displayName.localeCompare(b.displayName, "ko"));
+  }, [tree.names, games, counts]);
   const total = useMemo(() => (games ?? []).reduce((n, g) => n + g.count, 0), [games]);
 
   /* 폰에서는 고르면 드로어를 닫는다 — 안 그러면 목록이 화면을 덮은 채로 남는다 */
@@ -87,19 +84,26 @@ export default function Rail({
       header={
         <>
           <PanelTitle count={total}>Screenshots</PanelTitle>
-          {/* 라이브러리 사이드바의 "모두 접기" 자리·글씨 — 이 화면은 라이브러리에서 들어오는 곁가지라 돌아갈 길을 같은 자리에 둔다 */}
-          <Link
-            href="/library"
-            onClick={() => onOpenChange(false)}
-            className="flex shrink-0 items-center gap-1 text-[10px] tracking-widest text-white/35 uppercase transition-colors hover:text-white"
-          >
-            <span aria-hidden>‹</span> 라이브러리
-          </Link>
+          {/* 라이브러리 사이드바와 같은 자리·글씨 */}
+          {segment === "starlog" && (
+            <button
+              type="button"
+              data-rail-sort
+              aria-pressed={recent}
+              onClick={() => setMode(recent ? "group" : "recent")}
+              title={recent ? "최근 사진순 — 누르면 태그 묶음" : "누르면 최근 사진순"}
+              className={`shrink-0 text-[10px] tracking-widest uppercase transition-colors hover:text-white ${recent ? "text-white" : "text-white/35"}`}
+            >
+              최근
+            </button>
+          )}
+          {segment === "starlog" && !recent && <CollapseAllButton tree={tree} />}
         </>
       }
       footer={
-        desktop ? (
-          <div className="flex shrink-0 border-t border-white/10 p-3">
+        /* 라이브러리 사이드바 바닥의 [Add Game +][카메라]와 같은 크기·비율 — 넓은 쪽은 폴더 등록, 작은 쪽은 라이브러리로 */
+        <div className="flex shrink-0 gap-2 border-t border-white/10 p-3">
+          {desktop && (
             <Link
               href="/system?tab=settings"
               onClick={() => onOpenChange(false)}
@@ -107,8 +111,20 @@ export default function Rail({
             >
               폴더 등록 <span className="text-lg leading-none">+</span>
             </Link>
-          </div>
-        ) : undefined
+          )}
+          <Link
+            href="/library"
+            onClick={() => onOpenChange(false)}
+            aria-label="라이브러리로"
+            title="라이브러리로"
+            data-rail-back
+            className={`flex shrink-0 items-center justify-center rounded-md border border-white/15 px-3.5 transition-all hover:bg-white hover:text-black ${desktop ? "" : "flex-1 py-2.5"}`}
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+            </svg>
+          </Link>
+        </div>
       }
     >
       {/* 둘 중 하나만 보인다 — 외부 폴더가 긴 게임 목록 아래로 밀려 안 보이던 것 */}
@@ -132,39 +148,20 @@ export default function Rail({
       <div className="flex flex-col gap-1">
         {segment === "starlog" ? (
         <section aria-label="STARLOG">
-          <div className="mb-1.5 flex items-center gap-1.5">
-            <SearchInput value={query} onChange={setQuery} placeholder="게임 검색…" />
-            <button
-              type="button"
-              data-rail-sort
-              onClick={() => setSort(sort === "recent" ? "name" : "recent")}
-              title={sort === "recent" ? "최근 사진 순 — 누르면 이름순" : "이름순 — 누르면 최근 사진 순"}
-              className="shrink-0 rounded-md border border-white/10 px-2 py-1.5 text-[10px] tracking-widest text-white/50 uppercase transition-colors hover:bg-white/5 hover:text-white"
-            >
-              {sort === "recent" ? "최근" : "이름"}
-            </button>
-          </div>
-          {gamesLoading && !games ? (
-            <div className="flex flex-col gap-2 p-2">
-              {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-6 w-full" />)}
-            </div>
-          ) : shown.length === 0 ? (
-            <p className="px-2 py-2 text-xs text-white/30">{(games ?? []).length === 0 ? "스크린샷이 있는 게임이 없습니다." : "맞는 게임이 없습니다."}</p>
-          ) : (
-            <VirtualRows
-              count={shown.length}
-              rowH={32}
-              render={(i) => {
-                const g = shown[i];
-                return (
-                  <button type="button" data-rail-game={g.entryId} aria-current={g.entryId === activeEntry || undefined} onClick={closeAfter(() => onGame(g.entryId))} className={item(g.entryId === activeEntry)}>
-                    <Marquee>{g.gameName}</Marquee>
-                    <span className={COUNT}>{g.count}</span>
-                  </button>
-                );
-              }}
-            />
+          {recent && !tree.loading && recentItems.length === 0 && (
+            <p className="px-2 py-2 text-xs text-white/30">스크린샷이 있는 게임이 없습니다.</p>
           )}
+          <GameTree
+            tree={tree}
+            activeId={activeEntry === null ? undefined : String(activeEntry)}
+            hrefOf={(id) => `/screenshots?entry=${id}`}
+            replace
+            onNavigate={() => onOpenChange(false)}
+            countOf={(id) => counts.get(id) ?? 0}
+            /* 라이브러리는 안 해 본 게임을 흐리게, 여기는 사진 없는 게임을 흐리게 — 같은 모양, 조건만 다르다 */
+            dimmed={(id) => (counts.get(id) ?? 0) === 0}
+            flatItems={recent ? recentItems : undefined}
+          />
         </section>
         ) : (
         <section aria-label="외부 폴더">

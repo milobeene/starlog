@@ -1299,7 +1299,7 @@ async function sourcesSteps(port, entryId) {
   await goto(`app://starlog/screenshots?entry=${entryId}`);
   await waitFor(`document.querySelector('[data-pane=starlog] [data-count]')`);
   await sleep(800);
-  const railInfo = await js(`({ rail: !!document.querySelector('[data-rail-game="${entryId}"]'), tiles: ${gridCount}, title: document.querySelector('[data-pane=starlog] h1')?.textContent })`);
+  const railInfo = await js(`({ rail: !!document.querySelector('[data-tree-game="${entryId}"]'), tiles: ${gridCount}, title: document.querySelector('[data-pane=starlog] h1')?.textContent })`);
   check("STARLOG 화면 — 레일에 게임, 격자 칸 수가 서버 목록과 같다 (보이는 줄만 그리므로 상한 안)", railInfo.rail && railInfo.tiles > 0 && railInfo.tiles <= apiCount, JSON.stringify({ ...railInfo, apiCount }));
   await js(`document.querySelector('[data-pane=starlog] [data-check]').click()`);
   await sleep(250);
@@ -1360,10 +1360,9 @@ async function sourcesSteps(port, entryId) {
   await key("KeyS", "ㄴ"); await sleep(250);
   const exited = !(await js(`!!document.querySelector('[data-pane=starlog] [data-selection-count]')`));
   // 입력칸에 포커스가 있으면 무시한다
-  await js(`document.querySelector('[data-rail] input')?.focus()`);
-  await js(`document.querySelector('[data-rail] input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', bubbles: true }))`); await sleep(250);
+  await js(`(() => { const i = document.createElement('input'); i.id = 'e2e-tmp-input'; document.body.appendChild(i); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', bubbles: true })); })()`); await sleep(250);
   const ignored = (await btnText()) === "선택";
-  await js(`document.activeElement?.blur()`);
+  await js(`document.getElementById('e2e-tmp-input')?.remove()`);
   check("단축키 — S 다시 누르면 선택 해제, 입력칸에서 누른 S는 무시", exited && ignored, JSON.stringify({ exited, ignored }));
   // 뷰어 — 화살표는 사진 밖 통로, 사진 위 클릭은 안 닫고 여백·배경 클릭은 닫는다
   await js(`document.querySelector('[aria-label="vz-a.png 크게 보기"]').click()`);
@@ -1388,12 +1387,53 @@ async function sourcesSteps(port, entryId) {
     vgeo.nArrows === 2 && !vgeo.overlap && stayOnImage && closedLetterbox && closedBackdrop, JSON.stringify({ ...vgeo, stayOnImage, closedLetterbox, closedBackdrop }));
   // 레일 — 두 칸 토글(한 번에 한 목록) · 기억 · 최근 사진순
   const gal = (await api(port, "GET", "/api/screenshots?summary=true")).json.games[0];
-  const seg = await js(`(() => ({ tabs: [...document.querySelectorAll('[data-rail-segment]')].map((b) => b.dataset.railSegment), game: !!document.querySelector('[data-rail-game]'), src: !!document.querySelector('[data-rail-source]') }))()`);
+  const seg = await js(`(() => ({ tabs: [...document.querySelectorAll('[data-rail-segment]')].map((b) => b.dataset.railSegment), game: !!document.querySelector('[data-tree-game]'), src: !!document.querySelector('[data-rail-source]') }))()`);
   await js(`document.querySelector('[data-rail-segment=external]').click()`); await sleep(500);
-  const seg2 = await js(`(() => ({ game: !!document.querySelector('[data-rail-game]'), src: !!document.querySelector('[data-rail-source]'), stored: localStorage.getItem('starlog.shots.railSegment') }))()`);
+  const seg2 = await js(`(() => ({ game: !!document.querySelector('[data-tree-game]'), src: !!document.querySelector('[data-rail-source]'), stored: localStorage.getItem('starlog.shots.railSegment') }))()`);
   await js(`document.querySelector('[data-rail-segment=starlog]').click()`); await sleep(300);
   check("레일 — [STARLOG][외부 폴더] 한 번에 한 목록, 고른 쪽을 기억, 요약 API는 게임마다 latestAt",
     seg.tabs.join() === "starlog,external" && seg.game && !seg.src && !seg2.game && seg2.src && seg2.stored === "external" && /^\d{4}-\d\d-\d\dT/.test(gal?.latestAt ?? ""), JSON.stringify({ seg, seg2, latestAt: gal?.latestAt }));
+  // 레일의 STARLOG 목록 — 라이브러리 사이드바와 같은 태그 묶음 + [모두 접기] + 라이브러리로 돌아가는 버튼, [최근]은 묶음 없는 평평한 목록
+  const railTree = await js(`(() => ({ groups: document.querySelectorAll('[data-rail] [data-tree-group]').length, rows: document.querySelectorAll('[data-rail] [data-tree-game]').length,
+    collapseAll: [...document.querySelectorAll('[data-rail] button')].some((b) => b.textContent.trim() === '모두 접기'), back: document.querySelector('[data-rail] a[data-rail-back]')?.getAttribute('href'), backLabel: document.querySelector('[data-rail] a[data-rail-back]')?.getAttribute('aria-label') }))()`);
+  await js(`[...document.querySelectorAll('[data-rail] button')].find((b) => b.textContent.trim() === '모두 접기').click()`); await sleep(250);
+  const folded = await js(`document.querySelectorAll('[data-rail] [data-tree-game]').length`);
+  await js(`document.querySelector('[data-rail] [data-rail-sort]').click()`); await sleep(300);
+  const recentMode = await js(`(() => ({ groups: document.querySelectorAll('[data-rail] [data-tree-group]').length, rows: document.querySelectorAll('[data-rail] [data-tree-game]').length, collapseAll: [...document.querySelectorAll('[data-rail] button')].some((b) => b.textContent.trim() === '모두 접기'), stored: localStorage.getItem('starlog.shots.railMode') }))()`);
+  await js(`document.querySelector('[data-rail] [data-rail-sort]').click()`); await sleep(300);
+  check("레일 STARLOG — 태그 묶음·[모두 접기]·라이브러리로 버튼, 접으면 줄이 사라지고 [최근]은 묶음 없이 평평하게",
+    railTree.groups > 0 && railTree.rows > 0 && railTree.collapseAll && railTree.back === "/library" && railTree.backLabel === "라이브러리로" && folded === 0
+      && recentMode.groups === 0 && recentMode.rows > 0 && !recentMode.collapseAll && recentMode.stored === "recent", JSON.stringify({ railTree, folded, recentMode }));
+  // 주소 없이 /screenshots로 들어올 때의 첫 화면 — 2) 이번 실행 첫 방문은 가장 최근 사진이 있는 게임, 1) 본 것은 이번 실행 동안 기억, 3) 게임 사진이 없으면 가장 최근 외부 사진
+  const newestGame = (await api(port, "GET", "/api/screenshots?summary=true")).json.games.filter((g) => g.imageCount + g.videoCount > 0).sort((a, b) => Date.parse(b.latestAt) - Date.parse(a.latestAt))[0];
+  await goto("app://starlog/library");
+  await js(`sessionStorage.clear()`);
+  await goto("app://starlog/screenshots");
+  await waitFor(`document.querySelector('[data-pane]')`); await sleep(600);
+  const first = await js(`({ pane: document.querySelector('[data-pane]')?.dataset.pane, cur: document.querySelector('[data-rail] [data-tree-game][aria-current]')?.dataset.treeGame, tab: document.querySelector('[data-rail-segment][aria-selected=true]')?.dataset.railSegment })`);
+  check("첫 방문 — 가장 최근 사진이 있는 게임이 열린다 (레일 STARLOG)", first.pane === "starlog" && String(first.cur) === String(newestGame.entryId) && first.tab === "starlog", JSON.stringify({ first, want: newestGame.entryId }));
+  await goto(`app://starlog/screenshots?source=${folderId}`);
+  await waitFor(`document.querySelector('[data-pane=external]')`); await sleep(600);
+  await goto("app://starlog/library"); await sleep(300);
+  await goto("app://starlog/screenshots");
+  await waitFor(`document.querySelector('[data-pane]')`); await sleep(600);
+  const back = await js(`({ pane: document.querySelector('[data-pane]')?.dataset.pane, tab: document.querySelector('[data-rail-segment][aria-selected=true]')?.dataset.railSegment })`);
+  check("다시 들어오면 이번 실행에 마지막으로 본 외부 폴더가 열린다 (레일 외부 폴더)", back.pane === "external" && back.tab === "external", JSON.stringify(back));
+  await goto("app://starlog/library");
+  await js(`sessionStorage.clear()`);
+  fs.renameSync(MEDIA_ROOT, `${MEDIA_ROOT}.aside`);
+  try {
+    await goto("app://starlog/screenshots");
+    await waitFor(`document.querySelector('[data-pane]')`, 20000); await sleep(800);
+    const none = await js(`({ pane: document.querySelector('[data-pane]')?.dataset.pane, tab: document.querySelector('[data-rail-segment][aria-selected=true]')?.dataset.railSegment })`);
+    check("게임에 사진이 없으면 가장 최근 외부 사진이 열린다 (레일 외부 폴더)", none.pane === "external" && none.tab === "external", JSON.stringify(none));
+  } finally {
+    fs.renameSync(`${MEDIA_ROOT}.aside`, MEDIA_ROOT);
+  }
+  await js(`sessionStorage.clear()`);
+  await goto(`app://starlog/screenshots?entry=${entryId}`);
+  await waitFor(`document.querySelector('[data-pane=starlog] [data-count]')`); await sleep(500);
+
   // 상세의 [전체 보기] — 구역이 충분히 길고 창이 낮아야 머리 버튼이 화면 위로 나간다
   for (let i = 0; i < 24; i++) big(64, 36, `vz-x${String(i).padStart(2, "0")}.png`);
   win.setContentSize(1280, 460);
