@@ -538,7 +538,8 @@ async function viewerSteps(entryId) {
     return { events: i, steps, minGap: gaps.length ? Math.min(...gaps) : null };
   })()`);
   check("뷰어 — 누르고 있으면 초당 ~8장 (120ms 간격, 키 반복 30/s를 거른다)",
-    hold.events >= 20 && hold.steps >= 6 && hold.steps <= 10 && hold.minGap >= 100, JSON.stringify(hold));
+    // 숨긴 창은 타이머가 느려져 1초에 보낸 키 수가 16~30으로 흔들린다 — 키 수가 아니라 "120ms보다 촘촘히 안 넘어간다"를 본다
+    hold.events >= 12 && hold.steps >= 5 && hold.steps <= 10 && hold.steps < hold.events && hold.minGap >= 100, JSON.stringify(hold));
   await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`);
   await sleep(200);
   await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`);
@@ -1400,6 +1401,30 @@ async function sourcesSteps(port, entryId) {
   const folded = await js(`document.querySelectorAll('[data-rail] [data-tree-game]').length`);
   await js(`document.querySelector('[data-rail] [data-rail-sort]').click()`); await sleep(300);
   const recentMode = await js(`(() => ({ groups: document.querySelectorAll('[data-rail] [data-tree-group]').length, rows: document.querySelectorAll('[data-rail] [data-tree-game]').length, collapseAll: [...document.querySelectorAll('[data-rail] button')].some((b) => b.textContent.trim() === '모두 접기'), stored: localStorage.getItem('starlog.shots.railMode') }))()`);
+  // 최근 모드의 순서를 보려면 사진 있는 게임이 여럿이어야 한다 — B는 아주 옛날, C는 아주 최근 사진 한 장씩.
+  // 화면이 요약을 다시 읽게 [최근]을 껐다 켠다 (폴더 감시가 늦어도 상관없게 시각을 직접 심고 목록을 새로 받는다)
+  for (const [entry, ms] of [[entryB.json.id, Date.parse("2001-01-01T00:00:00Z")], [entryC.json.id, Date.now() + 60_000]]) {
+    const dir = (await api(port, "POST", `/api/backlog/${entry}/screenshots/folder`)).json.path;
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, "recent-order.png");
+    fs.writeFileSync(f, nativeImage.createFromBitmap(Buffer.alloc(16 * 9 * 4, 90), { width: 16, height: 9 }).toPNG());
+    fs.utimesSync(f, ms / 1000, ms / 1000);
+  }
+  await js(`document.querySelector('[data-rail] [data-rail-sort]').click()`); await sleep(300);
+  await goto("app://starlog/screenshots"); await waitFor(`document.querySelector('[data-rail] [data-tree-game]')`); await sleep(800);
+  if (!(await js(`!document.querySelector('[data-rail] [data-tree-group]')`))) { await js(`document.querySelector('[data-rail] [data-rail-sort]').click()`); await sleep(400); }
+  // 최근 모드의 순서 — 서버 요약의 최신 사진 시각으로 직접 정렬한 것과 줄 순서가 같아야 한다 (사진 없는 게임은 없다)
+  const recentOrder = await js(`[...document.querySelectorAll('[data-rail] [data-tree-game]')].map((e) => e.dataset.treeGame)`);
+  const expectOrder = (await api(port, "GET", "/api/screenshots?summary=true")).json.games
+    .filter((g) => g.imageCount + g.videoCount > 0)
+    .sort((x, y) => Date.parse(y.latestAt) - Date.parse(x.latestAt)).map((g) => String(g.entryId));
+  check("레일 [최근] — 사진 있는 게임만, 최신 사진순 (서버 요약과 같은 순서, 게임 3개 이상)", expectOrder.length >= 3 && JSON.stringify(recentOrder) === JSON.stringify(expectOrder), JSON.stringify({ recentOrder, expectOrder }));
+  // 순서 확인용으로 넣은 사진은 바로 치운다 — 뒤의 낡은 .thumbs 단계가 게임 B 폴더가 비어 있다고 본다
+  for (const entry of [entryB.json.id, entryC.json.id]) {
+    const dir = (await api(port, "POST", `/api/backlog/${entry}/screenshots/folder`)).json.path;
+    fs.rmSync(path.join(dir, "recent-order.png"), { force: true });
+    fs.rmSync(path.join(dir, ".thumbs"), { recursive: true, force: true });
+  }
   await js(`document.querySelector('[data-rail] [data-rail-sort]').click()`); await sleep(300);
   check("레일 STARLOG — 태그 묶음·[모두 접기]·라이브러리로 버튼, 접으면 줄이 사라지고 [최근]은 묶음 없이 평평하게",
     railTree.groups > 0 && railTree.rows > 0 && railTree.collapseAll && railTree.back === "/library" && railTree.backLabel === "라이브러리로" && folded === 0
@@ -1425,8 +1450,12 @@ async function sourcesSteps(port, entryId) {
   try {
     await goto("app://starlog/screenshots");
     await waitFor(`document.querySelector('[data-pane]')`, 20000); await sleep(800);
-    const none = await js(`({ pane: document.querySelector('[data-pane]')?.dataset.pane, tab: document.querySelector('[data-rail-segment][aria-selected=true]')?.dataset.railSegment })`);
-    check("게임에 사진이 없으면 가장 최근 외부 사진이 열린다 (레일 외부 폴더)", none.pane === "external" && none.tab === "external", JSON.stringify(none));
+    const none = await js(`({ pane: document.querySelector('[data-pane]')?.dataset.pane, tab: document.querySelector('[data-rail-segment][aria-selected=true]')?.dataset.railSegment,
+      group: document.querySelector('[data-rail] [data-rail-group][aria-current]')?.dataset.railGroup ?? null })`);
+    // 기대값은 화면과 따로 — 등록 폴더를 전부 훑어 가장 최근 파일이 든 묶음
+    const newestGroup = await js(`(async () => { let best = null; for (const s of await window.starlog.sources.list()) { try { const r = await window.starlog.sources.scan(s.id, null);
+      for (const g of r.groups) for (const it of g.items) if (!best || it.takenAtMs > best.at) best = { at: it.takenAtMs, group: g.key }; } catch {} } return best?.group ?? null; })()`);
+    check("게임에 사진이 없으면 가장 최근 외부 사진이 든 묶음이 열린다 (레일 외부 폴더)", none.pane === "external" && none.tab === "external" && (none.group ?? "") === (newestGroup ?? ""), JSON.stringify({ none, newestGroup }));
   } finally {
     fs.renameSync(`${MEDIA_ROOT}.aside`, MEDIA_ROOT);
   }
