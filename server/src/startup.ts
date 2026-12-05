@@ -31,6 +31,24 @@ export async function grantHomeops(d: Db): Promise<boolean> {
   return true;
 }
 
+/** 모바일 뷰어(피클 미니 앱) 계정. 콘솔에서 만든다 — 이름만 약속이다 (`docs/mobile-pickle.md`) */
+export const MOBILE_ROLE = "starlog_mobile";
+export const MOBILE_VIEWS = ["mobile_dashboard", "mobile_library", "mobile_entry", "mobile_profile"] as const;
+
+/**
+ * 모바일 계정이 있으면 V22 뷰 넷만 읽게 한다 — homeops 계정과 같은 방식(`grantHomeops`). 쓰기·표·공용 조각 뷰는 안 연다.
+ * 뷰가 소유자 권한으로 돌아서 표 권한 없이도 읽힌다
+ */
+export async function grantMobile(d: Db): Promise<boolean> {
+  const { schema, has_role } = (await one<{ schema: string; has_role: boolean }>(d,
+    sql`select current_schema() as schema, exists (select 1 from pg_roles where rolname = ${MOBILE_ROLE}) as has_role`))!;
+  if (!has_role) return false;
+  const role_ = sql.identifier(MOBILE_ROLE);
+  await d.execute(sql`grant usage on schema ${sql.identifier(schema)} to ${role_}`);
+  for (const v of MOBILE_VIEWS) await d.execute(sql`grant select on ${sql.identifier(v)} to ${role_}`);
+  return true;
+}
+
 export async function runStartupTasks() {
   try {
     const threshold = nowKst(new Date(Date.now() - RETENTION_DAYS * 86_400_000));
@@ -52,5 +70,11 @@ export async function runStartupTasks() {
     if (await grantHomeops(db())) console.log(`homeops 계정(${HOMEOPS_ROLE}) 권한 맞춤`);
   } catch (e) {
     console.warn("homeops 계정 권한 맞추기 실패 — 서비스는 계속 뜬다 (연계만 막힌다)", e);
+  }
+
+  try {
+    if (await grantMobile(db())) console.log(`모바일 계정(${MOBILE_ROLE}) 권한 맞춤`);
+  } catch (e) {
+    console.warn("모바일 계정 권한 맞추기 실패 — 서비스는 계속 뜬다 (모바일 뷰어만 막힌다)", e);
   }
 }
