@@ -33,10 +33,10 @@ export async function grantHomeops(d: Db): Promise<boolean> {
 
 /** 모바일 뷰어(피클 미니 앱) 계정. 콘솔에서 만든다 — 이름만 약속이다 (`docs/mobile-pickle.md`) */
 export const MOBILE_ROLE = "starlog_mobile";
-export const MOBILE_VIEWS = ["mobile_dashboard", "mobile_library", "mobile_entry", "mobile_profile"] as const;
+export const MOBILE_VIEWS = ["mobile_dashboard", "mobile_library", "mobile_entry", "mobile_profile", "mobile_covers"] as const;
 
 /**
- * 모바일 계정이 있으면 V22 뷰 넷만 읽게 한다 — homeops 계정과 같은 방식(`grantHomeops`). 쓰기·표·공용 조각 뷰는 안 연다.
+ * 모바일 계정이 있으면 V22·V23 뷰만 읽게 한다 — homeops 계정과 같은 방식(`grantHomeops`). 쓰기·표·공용 조각 뷰는 안 연다.
  * 뷰가 소유자 권한으로 돌아서 표 권한 없이도 읽힌다
  */
 export async function grantMobile(d: Db): Promise<boolean> {

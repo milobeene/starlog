@@ -55,10 +55,10 @@ async function seed(d: Db) {
     insert into subscription (service_name, billing_cycle, fee_amount, fee_currency, started_on, ended_on, created_at, updated_at) values
       ('패스', 'MONTHLY', 10.00, 'USD', '2026-01-15', '2026-03-02', '${T}', '${T}'),
       ('연간', 'YEARLY', 120000.00, 'KRW', '2024-02-10', '2025-12-31', '${T}', '${T}');
-    insert into game (source, name, summary, summary_ko, released_on, igdb_rating, igdb_rating_count, main_story_hours, list_price_amount, list_price_currency, created_at, updated_at)
-      values ('IGDB', 'Alpha Master', 'en', '한글', '2020-05-01', 86.4, 10, 30, 59.99, 'USD', '${T}', '${T}'),
-             ('MANUAL', 'Beta', null, null, null, null, null, null, null, null, '${T}', '${T}'),
-             ('MANUAL', 'Gone', null, null, null, null, null, null, null, null, '${T}', '${T}');
+    insert into game (source, name, summary, summary_ko, released_on, igdb_rating, igdb_rating_count, main_story_hours, list_price_amount, list_price_currency, cover_image_id, created_at, updated_at)
+      values ('IGDB', 'Alpha Master', 'en', '한글', '2020-05-01', 86.4, 10, 30, 59.99, 'USD', 'co1abc', '${T}', '${T}'),
+             ('MANUAL', 'Beta', null, null, null, null, null, null, null, null, null, '${T}', '${T}'),
+             ('MANUAL', 'Gone', null, null, null, null, null, null, null, null, 'co9gone', '${T}', '${T}');
   `);
   const g = Object.fromEntries((await q<{ id: number; name: string }>(d, sql`select id, name from game`)).map((x) => [x.name, x.id]));
   await run(d, `
@@ -114,7 +114,7 @@ describe("모바일 뷰어 (V22)", () => {
 
     await d.execute(sql`set role starlog_mobile`);
     try {
-      for (const v of MOBILE_VIEWS) expect((await q(d, sql`select data from ${sql.identifier(v)}`)).length).toBeGreaterThan(0);
+      for (const v of MOBILE_VIEWS) expect((await q(d, sql`select * from ${sql.identifier(v)}`)).length).toBeGreaterThan(0);
       for (const t of ["backlog_entry", "member", "play_record", "homeops_play_log", "app_setting", "cover_image",
                        "mobile_card", "mobile_entry_values", "mobile_spend_row", "entry_play_total", "homeops_game_choice"]) {
         await denied(d.execute(sql`select * from ${sql.identifier(t)} limit 1`));
@@ -240,6 +240,11 @@ describe("모바일 뷰어 (V22)", () => {
       { year: 2024, amounts: { KRW: "10000.00" } },
       { year: 2025, amounts: { KRW: "10000.00" } },
       { year: 2026, amounts: { KRW: "5333.33", USD: "2.50" } },
+    ]);
+
+    // ── 커버 (V23) — IGDB 커버가 있는 살아 있는 게임만 (Beta는 없음, Gone은 지움)
+    expect(await q(d, sql`select entry_id, url from mobile_covers`)).toEqual([
+      { entry_id: a, url: "https://images.igdb.com/igdb/image/upload/t_cover_big/co1abc.jpg" },
     ]);
 
     // ── 프로필
